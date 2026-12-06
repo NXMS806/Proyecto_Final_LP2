@@ -17,7 +17,14 @@
           </span>
         </div>
         <div class="min-w-0">
-          <p class="truncate font-mono text-sm font-bold text-yellow-300 sm:text-base"><%= @sala_id %></p>
+          <div class="flex items-center gap-2">
+            <p class="truncate font-mono text-sm font-bold text-yellow-300 sm:text-base"><%= @sala_id %></p>
+            <%= if @estado.modo == :no_mercy do %>
+              <span class="shrink-0 rounded-md bg-rose-600 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
+                No Mercy
+              </span>
+            <% end %>
+          </div>
           <p class="truncate text-xs text-emerald-200/70 sm:text-sm">
             <span class="font-semibold text-white"><%= @nombre %></span>
             <%= if @estado.fase != :esperando do %>
@@ -44,7 +51,9 @@
             Comparte el código
             <span class="rounded-lg bg-emerald-800 px-2.5 py-1 font-mono font-bold text-yellow-300"><%= @sala_id %></span>
           </p>
-          <p class="text-xs text-emerald-200/60">De 2 a 4 jugadores</p>
+          <p class="text-xs text-emerald-200/60">
+            De 2 a 10 jugadores · Modo <strong class="text-white"><%= if @estado.modo == :no_mercy, do: "No Mercy", else: "Clásico" %></strong>
+          </p>
         </div>
 
         <div class="mx-auto max-w-sm space-y-2">
@@ -68,7 +77,11 @@
           disabled={length(@estado.jugadores) < 2}
           class="w-full rounded-xl bg-yellow-400 px-8 py-3.5 text-base font-extrabold text-emerald-950 shadow-[0_4px_0_0_#a16207] transition hover:bg-yellow-300 active:translate-y-1 active:shadow-none disabled:opacity-50 sm:w-auto"
         >
-          Iniciar partida (<%= length(@estado.jugadores) %>/4)
+          <%= if length(@estado.jugadores) < 2 do %>
+            Mínimo 2 jugadores (<%= length(@estado.jugadores) %>/10)
+          <% else %>
+            Iniciar partida (<%= length(@estado.jugadores) %>/10)
+          <% end %>
         </button>
       </section>
     <% else %>
@@ -95,29 +108,42 @@
       <%!-- Castigo acumulado --%>
       <%= if @estado.acumulado > 0 and @estado.fase == :jugando do %>
         <div class="rounded-xl bg-rose-600 px-4 py-3 text-center text-sm font-bold text-white sm:text-base">
-          ¡Castigo acumulado: +<%= @estado.acumulado %>! Responde con +2 / +4 o come las cartas.
+          ¡Castigo acumulado: +<%= @estado.acumulado %>!
+          <%= if @estado.modo == :no_mercy do %>
+            Responde con +2 / +4 / +6 / +10 o come las cartas.
+          <% else %>
+            Responde con +2 / +4 o come las cartas.
+          <% end %>
         </div>
       <% end %>
 
       <%!-- Jugadores --%>
-      <div class="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
+      <div class="grid grid-cols-2 gap-2 sm:grid-cols-5 sm:gap-3">
         <%= for jugador <- @estado.jugadores do %>
+          <% eliminado = @estado.modo == :no_mercy and @estado.fase == :jugando and length(jugador.mano) == 0 %>
           <div class={[
             "space-y-1.5 rounded-xl p-2.5 ring-2 sm:p-3",
-            if(@estado.turno == jugador.id and @estado.fase == :jugando,
-              do: "bg-emerald-800 ring-yellow-400",
-              else: "bg-emerald-900/70 ring-white/10"
-            )
+            cond do
+              eliminado -> "bg-emerald-950/60 opacity-45 ring-white/5"
+              @estado.turno == jugador.id and @estado.fase == :jugando -> "bg-emerald-800 ring-yellow-400"
+              true -> "bg-emerald-900/70 ring-white/10"
+            end
           ]}>
             <div class="flex items-center justify-between gap-1">
-              <span class="truncate text-sm font-bold"><%= jugador.nombre %></span>
-              <%= if @estado.turno == jugador.id and @estado.fase == :jugando do %>
-                <span class="rounded-full bg-yellow-400 px-2 py-0.5 text-[10px] font-black text-emerald-950">TURNO</span>
+              <span class={["truncate text-sm font-bold", eliminado && "line-through"]}><%= jugador.nombre %></span>
+              <%= if eliminado do %>
+                <span class="rounded-full bg-rose-950 px-2 py-0.5 text-[10px] font-black text-rose-300">ELIMINADO</span>
+              <% else %>
+                <%= if @estado.turno == jugador.id and @estado.fase == :jugando do %>
+                  <span class="rounded-full bg-yellow-400 px-2 py-0.5 text-[10px] font-black text-emerald-950">TURNO</span>
+                <% end %>
               <% end %>
             </div>
 
             <div class="flex items-center justify-between gap-1">
-              <span class="text-xs text-emerald-200/70"><%= length(jugador.mano) %> cartas</span>
+              <span class="text-xs text-emerald-200/70">
+                <%= if eliminado, do: "≥ 25 cartas", else: "#{length(jugador.mano)} cartas" %>
+              </span>
 
               <%= if length(jugador.mano) == 1 do %>
                 <%= if jugador.dijo_uno do %>
@@ -155,8 +181,8 @@
         </button>
 
         <%= if @estado.carta_centro do %>
-        <div id={"centro"}> </div>
-          <.carta carta={@estado.carta_centro} subtitulo class="h-28 w-20 sm:h-40 sm:w-28" />
+          <div id={"centro"}> </div>
+          <.carta carta={@estado.carta_centro} class="h-28 w-20 sm:h-40 sm:w-28" />
         <% else %>
           <div class="grid h-28 w-20 place-items-center rounded-xl border-2 border-dashed border-white/30 p-2 text-center text-xs text-emerald-200/70 sm:h-40 sm:w-28">
             Mesa vacía<br />tira la 1ª carta
@@ -173,6 +199,31 @@
             <button phx-click="elegir_color" phx-value-color="azul" class="rounded-lg bg-blue-600 py-3 font-bold text-white transition hover:bg-blue-500 active:scale-95">Azul</button>
             <button phx-click="elegir_color" phx-value-color="verde" class="rounded-lg bg-green-600 py-3 font-bold text-white transition hover:bg-green-500 active:scale-95">Verde</button>
             <button phx-click="elegir_color" phx-value-color="amarillo" class="rounded-lg bg-yellow-400 py-3 font-bold text-emerald-950 transition hover:bg-yellow-300 active:scale-95">Amarillo</button>
+          </div>
+          <button phx-click="cancelar_color" class="text-sm text-emerald-200/70 underline hover:text-white">
+            Cancelar
+          </button>
+        </div>
+      <% end %>
+
+      <%!-- Selector de rival para el 7 (Modo No Mercy) --%>
+      <%= if @objetivo_pendiente != nil do %>
+        <div class="space-y-3 rounded-2xl bg-emerald-900/90 p-4 ring-2 ring-yellow-400">
+          <span class="block font-bold text-yellow-300">Jugaste un 7 — ¿Con quién intercambias tus cartas?</span>
+          <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <%= for {rival, idx} <- Enum.with_index(Enum.filter(@estado.jugadores, fn j -> j.id != @mi_id and length(j.mano) > 0 end), 1) do %>
+              <button
+                phx-click="elegir_objetivo"
+                phx-value-id={rival.id}
+                class="flex items-center justify-between rounded-lg bg-emerald-800 px-4 py-3 font-bold text-white ring-1 ring-white/20 transition hover:bg-emerald-700 active:scale-95"
+              >
+                <span class="truncate">
+                  <span class="mr-1.5 rounded bg-emerald-950 px-1.5 py-0.5 font-mono text-xs text-yellow-300"><%= idx %></span>
+                  <%= rival.nombre %>
+                </span>
+                <span class="text-xs text-yellow-300"><%= length(rival.mano) %> cartas</span>
+              </button>
+            <% end %>
           </div>
           <button phx-click="cancelar_color" class="text-sm text-emerald-200/70 underline hover:text-white">
             Cancelar
@@ -219,7 +270,7 @@
                 disabled={not es_mi_turno?(@estado, @mi_id)}
                 class={[
                   "rounded-lg transition hover:-translate-y-2 disabled:opacity-60 disabled:hover:translate-y-0",
-                  @carta_pendiente == idx && "-translate-y-2 ring-4 ring-yellow-400"
+                  (@carta_pendiente == idx or @objetivo_pendiente == idx) && "-translate-y-2 ring-4 ring-yellow-400"
                 ]}
               >
                 <.carta carta={carta} class="h-24 w-16 sm:h-36 sm:w-24" />

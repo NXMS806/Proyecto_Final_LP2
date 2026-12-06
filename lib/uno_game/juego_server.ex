@@ -3,14 +3,14 @@ defmodule JuegoServer do
 
   # --- API Cliente ---
 
-  def iniciar(sala_id) do
-    GenServer.start_link(__MODULE__, sala_id, name: via_tuple(sala_id)) # arracna el proceso y lo enlaza con el que lo creó, MODULE es el nombre del modulo, sala id recibe el id de la sala, name registra el proceso con un nombre para poder encontrarlo despues
+  def iniciar(sala_id, modo \\ :normal) do
+    GenServer.start_link(__MODULE__, {sala_id, modo}, name: via_tuple(sala_id)) # arranca el proceso con el id de la sala y el modo de juego
   end
 
-  def obtener_o_crear(sala_id) do
+  def obtener_o_crear(sala_id, modo \\ :normal) do
     case GenServer.whereis(via_tuple(sala_id)) do # busca el proceso con ese nombre
-      nil -> iniciar(sala_id) # si no existe, lo crea
-      pid -> {:ok, pid} # devuelve {:ok, pid} si se pudo iniciar el proceso
+      nil -> iniciar(sala_id, modo) # si no existe, lo crea con el modo elegido
+      pid -> {:ok, pid} # devuelve {:ok, pid} si ya existía
     end
   end
 
@@ -26,10 +26,9 @@ defmodule JuegoServer do
     GenServer.call(via_tuple(sala_id), :reiniciar_partida) # envia el mensaje :reiniciar_partida al proceso con el nombre via_tuple(sala_id), espera la respuesta del proceso y la devuelve
   end
 
-  def jugar_carta(sala_id, id_jugador, carta, color_elegido \\ nil) do
-    GenServer.call(via_tuple(sala_id), {:jugar_carta, id_jugador, carta, color_elegido}) # crea el mensaje {:jugar_carta, id_jugador, carta, color_elegido} y lo envia al proceso con el nombre via_tuple(sala_id), espera la respuesta del proceso y la devuelve
+  def jugar_carta(sala_id, id_jugador, carta, opts \\ nil) do
+    GenServer.call(via_tuple(sala_id), {:jugar_carta, id_jugador, carta, opts}) # envía la carta y las opciones (color elegido y/o objetivo del 7)
   end
-
 
   def robar_carta(sala_id, id_jugador) do
     GenServer.call(via_tuple(sala_id), {:robar_carta, id_jugador}) # crea el mensaje {:robar_carta, id_jugador} y lo envia al proceso con el nombre via_tuple(sala_id), espera la respuesta del proceso y la devuelve
@@ -47,13 +46,21 @@ defmodule JuegoServer do
     GenServer.call(via_tuple(sala_id), :obtener_estado) # envia el mensaje :obtener_estado al proceso con el nombre via_tuple(sala_id), espera la respuesta del proceso y la devuelve
   end
 
+  def usar_poder(sala_id, id_jugador, poder) do
+    GenServer.call(via_tuple(sala_id), {:usar_poder, id_jugador, poder})
+  end
+
   defp via_tuple(sala_id), do: {:global, {:uno, sala_id}} # devuelve un tupla con el nombre del proceso, que es un átomo global y el id de la sala, para poder encontrar el proceso despues
 
   # --- Callbacks Servidor --- reciben los mensajes y deciden que hacer con ellos, modificando el estado del juego y devolviendo la respuesta al cliente
 
   @impl true
+  def init({sala_id, modo}) do
+    {:ok, %{sala_id: sala_id, estado: EstadoJuego.nuevo_lobby(modo)}} # recibe el id de la sala y el modo, y devuelve un mapa con el estado inicial del lobby
+  end
+
   def init(sala_id) do
-    {:ok, %{sala_id: sala_id, estado: EstadoJuego.nuevo_lobby()}} # recibe el id de la sala y devuelve un mapa con el id de la sala y el estado del juego, que es un lobby nuevo
+    {:ok, %{sala_id: sala_id, estado: EstadoJuego.nuevo_lobby(:normal)}}
   end
 
   @impl true
@@ -72,8 +79,8 @@ defmodule JuegoServer do
   end
 
   @impl true
-  def handle_call({:jugar_carta, id, carta, color_elegido}, _from, %{sala_id: sala_id, estado: estado} = data) do
-    procesar_cambio(EstadoJuego.jugar_carta(estado, id, carta, color_elegido), sala_id, data)
+  def handle_call({:jugar_carta, id, carta, opts}, _from, %{sala_id: sala_id, estado: estado} = data) do
+    procesar_cambio(EstadoJuego.jugar_carta(estado, id, carta, opts), sala_id, data)
   end
 
   @impl true
@@ -99,10 +106,6 @@ defmodule JuegoServer do
   @impl true
   def handle_call({:usar_poder, id, poder}, _from, %{sala_id: sala_id, estado: estado} = data) do
     procesar_cambio(EstadoJuego.usar_poder(estado, id, poder), sala_id, data)
-  end
-
-  def usar_poder(sala_id, id_jugador, poder) do
-    GenServer.call(via_tuple(sala_id), {:usar_poder, id_jugador, poder})
   end
 
   defp procesar_cambio({:ok, estado_final}, sala_id, data) do # mantiene a los jugadores sincronizados con el estado del juego, enviando un mensaje a todos los jugadores con el estado final del juego

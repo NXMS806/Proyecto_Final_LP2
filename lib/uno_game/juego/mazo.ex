@@ -1,8 +1,8 @@
 defmodule Mazo do # construye, baraja y reparte el mazo de cartas
-  def crear() do
+  def crear(modo \\ :normal) do
     colores = [:rojo, :amarillo, :azul, :verde] # lista de átomos que son los colores de las cartas
 
-    ceros = for color <- colores, do: Carta.crear(color, 0) #recorre la lista de colores y crea una carta con valor 0 para cada color
+    ceros = for color <- colores, do: Carta.crear(color, 0) # recorre la lista de colores y crea una carta con valor 0 para cada color
 
     normales_y_especiales =
       for color <- colores,
@@ -16,7 +16,16 @@ defmodule Mazo do # construye, baraja y reparte el mazo de cartas
         Carta.crear(:ninguno, valor)
       end
 
-    ceros ++ normales_y_especiales ++ comodines # concatena las listas de cartas y devuelve el mazo completo
+    castigos_extremos =
+      if modo == :no_mercy do
+        for valor <- [:mas_seis, :mas_diez], _copia <- 1..4 do # 4 copias de +6 y 4 copias de +10 solo en modo No Mercy
+          Carta.crear(:ninguno, valor)
+        end
+      else
+        []
+      end
+
+    ceros ++ normales_y_especiales ++ comodines ++ castigos_extremos # concatena las listas de cartas y devuelve el mazo completo
   end
 
   def barajar(maso) do
