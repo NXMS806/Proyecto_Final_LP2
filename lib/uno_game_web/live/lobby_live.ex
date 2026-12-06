@@ -1,8 +1,8 @@
-defmodule UnoGameWeb.LobbyLive do
+defmodule UnoGameWeb.LobbyLive do # solo mantiene comunicación con juego live
   use UnoGameWeb, :live_view
 
   @impl true
-  def mount(params, _session, socket) do
+  def mount(params, _session, socket) do # envia el nombre de la sala
     sala_inicial = params["sala"] || generar_codigo_sala()
     {:ok, assign(socket, nombre: "", sala: sala_inicial)}
   end
@@ -18,9 +18,9 @@ defmodule UnoGameWeb.LobbyLive do
   end
 
   @impl true
-  def handle_event("entrar", %{"nombre" => nombre, "sala" => sala}, socket) do
-    nombre_limpio = String.trim(nombre)
-    sala_limpia = sala |> String.trim() |> String.downcase()
+  def handle_event("entrar", %{"nombre" => nombre, "sala" => sala}, socket) do #envía el formulario
+    nombre_limpio = String.trim(nombre) #limpia los datos
+    sala_limpia = sala |> String.trim() |> String.downcase() #pasa minusculas
 
     cond do
       nombre_limpio == "" ->
@@ -30,7 +30,7 @@ defmodule UnoGameWeb.LobbyLive do
         {:noreply, put_flash(socket, :error, "Escribe el código de la sala.")}
 
       true ->
-        {:noreply, push_navigate(socket, to: ~p"/juego/#{sala_limpia}?#{[nombre: nombre_limpio]}")}
+        {:noreply, push_navigate(socket, to: ~p"/juego/#{sala_limpia}?#{[nombre: nombre_limpio]}")} #manda los datos limpios a juego live
     end
   end
 

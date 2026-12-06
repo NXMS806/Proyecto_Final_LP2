@@ -1,4 +1,4 @@
-<div class="relative min-h-dvh overflow-hidden bg-emerald-950 px-3 py-4 text-emerald-50 sm:p-6">
+<div phx-window-keydown="atajo" class="relative min-h-dvh overflow-hidden bg-emerald-950 px-3 py-4 text-emerald-50 sm:p-6">
   <%!-- Cartas decorativas de fondo, igual que el lobby --%>
   <div aria-hidden="true" class="pointer-events-none fixed inset-0">
     <div class="absolute -left-8 -top-10 h-48 w-32 -rotate-12 rounded-2xl bg-red-900/60 sm:h-64 sm:w-44"></div>
@@ -75,7 +75,7 @@
       <%!-- Ganador: amarillo sólido y grande, nada más lo es --%>
       <%= if @estado.fase == :finalizado do %>
         <div class="space-y-4 rounded-3xl bg-yellow-400 px-5 py-6 text-center text-emerald-950 shadow-[0_6px_0_0_#a16207] sm:py-8">
-          <p class="text-5xl sm:text-6xl">🏆</p>
+          <p class="text-5xl sm:text-6xl"></p>
           <h2 class="text-2xl font-black sm:text-4xl">
             <%= if @estado.ganador == @nombre do %>
               ¡Ganaste!
@@ -155,6 +155,7 @@
         </button>
 
         <%= if @estado.carta_centro do %>
+        <div id={"centro"}> </div>
           <.carta carta={@estado.carta_centro} subtitulo class="h-28 w-20 sm:h-40 sm:w-28" />
         <% else %>
           <div class="grid h-28 w-20 place-items-center rounded-xl border-2 border-dashed border-white/30 p-2 text-center text-xs text-emerald-200/70 sm:h-40 sm:w-28">
