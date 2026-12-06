@@ -1,4 +1,4 @@
-defmodule EstadoJuego do  #define la estructura del estado del juego, con los jugadores, la carta en el centro, el pozo de cartas jugadas, el sentido del juego, el mazo de cartas, el turno actual, la fase del juego, el ganador y el acumulado de cartas por robar
+defmodule EstadoJuego do  # define la estructura del estado del juego, con los jugadores, la carta en el centro, el pozo de cartas jugadas, el sentido del juego, el mazo de cartas, el turno actual, la fase del juego, el ganador, el acumulado de cartas por robar y el modo
   defstruct jugadores: [],
             carta_centro: nil,
             pozo: [],
@@ -7,10 +7,11 @@ defmodule EstadoJuego do  #define la estructura del estado del juego, con los ju
             turno: 0,
             fase: :esperando,
             ganador: nil,
-            acumulado: 0
+            acumulado: 0,
+            modo: :normal
 
-  def nuevo_lobby() do
-    %EstadoJuego{fase: :esperando} #reciebe un estado de juego y devuelve un nuevo estado de juego con la fase en "esperando" y sin jugadores
+  def nuevo_lobby(modo \\ :normal) do
+    %EstadoJuego{fase: :esperando, modo: modo} # recibe el modo y devuelve un nuevo estado de juego con la fase en "esperando" y sin jugadores
   end
 
   def unirse_jugador(%EstadoJuego{} = estado, nombre) do
@@ -22,32 +23,31 @@ defmodule EstadoJuego do  #define la estructura del estado del juego, con los ju
 
       Enum.any?(estado.jugadores, fn %Jugador{nombre: n} -> n == nombre_limpio end) -> # si el nombre del jugador ya existe en la lista de jugadores, devuelve un error
         {:error, :nombre_ya_existe}
-        {:ok, estado}
 
       estado.fase != :esperando -> # si la fase del juego no es "esperando", significa que la partida ya ha comenzado, por lo que no se puede unir un nuevo jugador
         {:error, :partida_ya_iniciada}
 
-      length(estado.jugadores) >= 8 -> # si la cantidad de jugadores es mayor o igual a 4, significa que la sala está llena, por lo que no se puede unir un nuevo jugador
+      length(estado.jugadores) >= 10 -> # máximo 10 jugadores por sala
         {:error, :sala_llena}
 
       true ->
         nuevo_id = length(estado.jugadores) # asigna un nuevo ID al jugador, que es igual a la cantidad de jugadores actuales
         nuevo_jugador = %Jugador{id: nuevo_id, nombre: nombre_limpio} # crea un nuevo jugador con el ID y el nombre limpio
-        {:ok, %EstadoJuego{estado | jugadores: estado.jugadores ++ [nuevo_jugador]}} # devuelve un nuevo estado de juego con la lista de jugadores actualizada, agregando el nuevo jugador al final de la lista
+        {:ok, %EstadoJuego{estado | jugadores: estado.jugadores ++ [nuevo_jugador]}} # devuelve un nuevo estado de juego con la lista de jugadores actualizada
     end
   end
 
   def iniciar_partida(%EstadoJuego{fase: :esperando} = estado) do # solo funciona si la fase del juego es "esperando", de lo contrario devuelve un error
-    if length(estado.jugadores) >= 2 do # reparte cartas a los jugadores y cambia la fase del juego a "jugando" si hay al menos 2 jugadores, de lo contrario devuelve un error
+    if length(estado.jugadores) >= 2 do # reparte cartas a los jugadores y cambia la fase del juego a "jugando" si hay al menos 2 jugadores
       repartir_nueva_ronda(estado)
     else
       {:error, :faltan_jugadores}
     end
   end
 
-  def iniciar_partida(%EstadoJuego{}), do: {:error, :ya_iniciada} # si la fase del juego no es "esperando", significa que la partida ya ha comenzado, por lo que no se puede iniciar una nueva partida
+  def iniciar_partida(%EstadoJuego{}), do: {:error, :ya_iniciada} # si la fase del juego no es "esperando", significa que la partida ya ha comenzado
 
-  def reiniciar_partida(%EstadoJuego{} = estado) do # solo funciona si la fase del juego es "jugando" o "finalizado", de lo contrario devuelve un error
+  def reiniciar_partida(%EstadoJuego{} = estado) do # reinicia la ronda manteniendo los jugadores y el modo
     if length(estado.jugadores) >= 2 do
       repartir_nueva_ronda(estado)
     else
@@ -56,16 +56,16 @@ defmodule EstadoJuego do  #define la estructura del estado del juego, con los ju
   end
 
   defp repartir_nueva_ronda(%EstadoJuego{} = estado) do # reparte cartas a los jugadores y cambia la fase del juego a "jugando", reiniciando el mazo, el pozo, el turno, el sentido y el acumulado
-    mazo_inicial = Mazo.barajar(Mazo.crear()) # crea un nuevo mazo de cartas y lo baraja de forma aleatoria
+    mazo_inicial = Mazo.barajar(Mazo.crear(estado.modo)) # crea un nuevo mazo según el modo y lo baraja
 
     {jugadores_listos, mazo_final} =
-      Enum.map_reduce(estado.jugadores, mazo_inicial, fn %Jugador{} = j, mazo_actual -> # reparte 7 cartas a cada jugador y devuelve la lista de jugadores con sus manos actualizadas y el mazo restante
+      Enum.map_reduce(estado.jugadores, mazo_inicial, fn %Jugador{} = j, mazo_actual -> # reparte 7 cartas a cada jugador
         {cartas, mazo_restante} = Mazo.robar(mazo_actual, 7)
         {%Jugador{j | mano: cartas, dijo_uno: false, poderes: [:comodin, :descartar]}, mazo_restante}
       end)
 
     {:ok,
-     %EstadoJuego{ # devuelve un nuevo estado de juego con la lista de jugadores actualizada, el mazo restante, la carta en el centro, el pozo vacío, el sentido en 1, el turno en 0, la fase en "jugando", el ganador en nil y el acumulado en 0
+     %EstadoJuego{
        estado
        | jugadores: jugadores_listos,
          mazo: mazo_final,
@@ -80,59 +80,91 @@ defmodule EstadoJuego do  #define la estructura del estado del juego, con los ju
   end
 
   def siguiente_turno(%EstadoJuego{} = estado) do
-    total = length(estado.jugadores) # calcula el total de jugadores en la partida
-    nuevo_turno = rem(estado.turno + estado.sentido + total, total) # calcula el nuevo turno sumando el turno actual, el sentido del juego y el total de jugadores, y luego tomando el residuo de la división entre el total de jugadores para que el turno vuelva a 0 cuando llegue al final de la lista de jugadores
-    %EstadoJuego{estado | turno: nuevo_turno} # devuelve un nuevo estado de juego con el turno actualizado
+    total = length(estado.jugadores)
+    buscar_siguiente_activo(estado, estado.turno, total)
   end
 
-  def jugar_carta(%EstadoJuego{fase: :jugando} = estado, id, carta, color_elegido \\ nil) do # el cuarto argumento es opcional y se usa solo si la carta es un comodín
-    cond do # evalúa varias condiciones para determinar si la carta jugada es válida y si se puede jugar, devolviendo un error si no se cumple alguna de las condiciones
-      id != estado.turno -> # no es tu turno, devuelve un error
+  defp buscar_siguiente_activo(%EstadoJuego{} = estado, _actual, 0), do: estado
+
+  defp buscar_siguiente_activo(%EstadoJuego{} = estado, actual, intentos) do
+    total = length(estado.jugadores)
+    candidato = rem(actual + estado.sentido + total, total)
+    jugador = Enum.at(estado.jugadores, candidato)
+
+    if jugador != nil and length(jugador.mano) > 0 do
+      %EstadoJuego{estado | turno: candidato}
+    else
+      buscar_siguiente_activo(estado, candidato, intentos - 1)
+    end
+  end
+
+  def jugar_carta(%EstadoJuego{fase: :jugando} = estado, id, carta, opts \\ nil) do
+    {color_elegido, objetivo_id} = extraer_opciones(opts)
+
+    cond do
+      id != estado.turno ->
         {:error, :no_es_tu_turno}
 
-      not Reglas.valido?(carta, estado.carta_centro, estado.acumulado) -> # la carta no es válida según las reglas del juego, devuelve un error
+      not Reglas.valido?(carta, estado.carta_centro, estado.acumulado) ->
         {:error, :carta_no_valida}
 
-      carta.color == :ninguno and color_elegido not in [:rojo, :azul, :verde, :amarillo] -> # si la carta es un comodín y no se ha elegido un color válido, devuelve un error
+      carta.color == :ninguno and color_elegido not in [:rojo, :azul, :verde, :amarillo] ->
         {:error, :falta_elegir_color}
 
-      true -> # si se cumplen todas las condiciones, se procede a jugar la carta y actualizar el estado del juego
-        jugador_actual = Enum.at(estado.jugadores, id) # obtiene el jugador actual según el ID proporcionado
-        nueva_mano = List.delete(jugador_actual.mano, carta) # elimina la carta jugada de la mano del jugador actual, devolviendo una nueva lista de cartas sin la carta jugada
-        mantener_uno = length(nueva_mano) == 1 and jugador_actual.dijo_uno # si el jugador tiene una carta en la mano y dijo UNO, mantiene el estado de haber dicho UNO, de lo contrario lo establece en false
+      estado.modo == :no_mercy and carta.valor == 7 and not objetivo_valido?(estado, id, objetivo_id) ->
+        {:error, :falta_elegir_objetivo}
+
+      true ->
+        jugador_actual = Enum.at(estado.jugadores, id)
+        nueva_mano = List.delete(jugador_actual.mano, carta)
+        mantener_uno = length(nueva_mano) == 1 and jugador_actual.dijo_uno
 
         jugadores_m =
-          List.update_at(estado.jugadores, id, fn %Jugador{} = jugador -> # actualiza la lista de jugadores reemplazando al jugador actual con una nueva estructura de jugador que tiene la mano actualizada y el estado de haber dicho UNO actualizado
+          List.update_at(estado.jugadores, id, fn %Jugador{} = jugador ->
             %Jugador{jugador | mano: nueva_mano, dijo_uno: mantener_uno}
           end)
 
         carta_en_mesa =
-          if carta.color == :ninguno, do: %{carta | color: color_elegido}, else: carta # si la carta es un comodín, se establece el color elegido como el color de la carta en la mesa, de lo contrario se mantiene el color original de la carta
+          if carta.color == :ninguno, do: %{carta | color: color_elegido}, else: carta
 
         nuevo_pozo =
-          if is_nil(estado.carta_centro), # si no hay carta en el centro, el pozo se mantiene igual, de lo contrario se agrega la carta en el centro al pozo
+          if is_nil(estado.carta_centro),
             do: estado.pozo,
             else: [estado.carta_centro | estado.pozo]
 
-        nuevo_estado = %EstadoJuego{ # devuelve un nuevo estado de juego con la lista de jugadores actualizada, la carta en el centro actualizada, el pozo actualizado y el mazo, sentido, turno, fase, ganador y acumulado sin cambios
+        nuevo_estado = %EstadoJuego{
           estado
           | jugadores: jugadores_m,
             carta_centro: carta_en_mesa,
             pozo: nuevo_pozo
         }
 
-        if length(nueva_mano) == 0 do # si el jugador actual se quedó sin cartas, significa que ganó la partida, por lo que se cambia la fase del juego a "finalizado", se establece el ganador y se reinicia el acumulado
+        if length(nueva_mano) == 0 do
           {:ok, %EstadoJuego{nuevo_estado | fase: :finalizado, ganador: jugador_actual.nombre, acumulado: 0}}
         else
-          {:ok, aplicar_efecto(nuevo_estado, carta)} # si el jugador actual todavía tiene cartas, se aplica el efecto de la carta jugada y se devuelve el nuevo estado del juego
+          estado_con_efecto = aplicar_efecto(nuevo_estado, carta, id, objetivo_id)
+          {:ok, verificar_eliminados_y_ganador(estado_con_efecto)}
         end
     end
   end
 
-  def jugar_carta(%EstadoJuego{}, _id, _carta, _color), do: {:error, :partida_no_activa} # si la fase del juego no es "jugando", significa que la partida no está activa, por lo que no se puede jugar una carta
+  def jugar_carta(%EstadoJuego{}, _id, _carta, _opts), do: {:error, :partida_no_activa}
+
+  # Permite recibir tanto un átomo de color (:rojo) como una lista de opciones ([color: :rojo, objetivo: 1])
+  defp extraer_opciones(nil), do: {nil, nil}
+  defp extraer_opciones(color) when color in [:rojo, :azul, :verde, :amarillo], do: {color, nil}
+  defp extraer_opciones(opts) when is_list(opts), do: {Keyword.get(opts, :color), Keyword.get(opts, :objetivo)}
+  defp extraer_opciones(_), do: {nil, nil}
+
+  defp objetivo_valido?(%EstadoJuego{} = estado, id, objetivo_id) do
+    case Enum.at(estado.jugadores, objetivo_id || -1) do
+      %Jugador{id: obj_id, mano: mano} -> obj_id != id and length(mano) > 0
+      _ -> false
+    end
+  end
 
   def robar_carta(%EstadoJuego{fase: :jugando} = estado, id) do
-    cond do # evalúa varias condiciones para determinar si el jugador puede robar una carta, devolviendo un error si no se cumple alguna de las condiciones
+    cond do
       id != estado.turno ->
         {:error, :no_es_tu_turno}
 
@@ -140,24 +172,30 @@ defmodule EstadoJuego do  #define la estructura del estado del juego, con los ju
         {:error, :debes_tirar_la_primera_carta}
 
       true ->
-        cantidad_a_robar = if estado.acumulado > 0, do: estado.acumulado, else: 1 # si hay cartas por robar, se roba la cantidad acumulada, de lo contrario se roba una carta
+        cantidad_a_robar = if estado.acumulado > 0, do: estado.acumulado, else: 1
 
-        case extraer_del_mazo(estado, cantidad_a_robar) do # retorna una tupla con las cartas robadas y el estado actualizado del juego, si no hay cartas disponibles devuelve un error
-          {cartas_robadas, estado_con_mazo} when cartas_robadas != [] -> # desarma la tupla y verifica que haya cartas robadas
-            nueva_mano = Enum.at(estado_con_mazo.jugadores, id).mano ++ cartas_robadas# obtiene el jugador , toma su mano actual y le agrega las cartas robadas, devolviendo una nueva lista de cartas
+        case extraer_del_mazo(estado, cantidad_a_robar) do
+          {cartas_robadas, estado_con_mazo} when cartas_robadas != [] ->
+            nueva_mano = Enum.at(estado_con_mazo.jugadores, id).mano ++ cartas_robadas
 
             jugadores_m =
-              List.update_at(estado_con_mazo.jugadores, id, fn %Jugador{} = jugador -> # recorre la lista hasta la pos id y aplica la función que devuelve un nuevo jugador con la mano actualizada y el estado de haber dicho UNO en false
+              List.update_at(estado_con_mazo.jugadores, id, fn %Jugador{} = jugador ->
                 %Jugador{jugador | mano: nueva_mano, dijo_uno: false}
               end)
 
-            nuevo_estado = %EstadoJuego{ # nuevo estado con la penalización aplicada, el acumulado en 0 y el turno actualizado
-              estado_con_mazo
-              | jugadores: jugadores_m,
-                acumulado: 0
-            }
+            nuevo_estado =
+              %EstadoJuego{
+                estado_con_mazo
+                | jugadores: jugadores_m,
+                  acumulado: 0
+              }
+              |> verificar_eliminados_y_ganador()
 
-            {:ok, siguiente_turno(nuevo_estado)} # pasa de turno
+            if nuevo_estado.fase == :finalizado do
+              {:ok, nuevo_estado}
+            else
+              {:ok, siguiente_turno(nuevo_estado)}
+            end
 
           {[], _estado} ->
             {:error, :sin_cartas_disponibles}
@@ -167,16 +205,16 @@ defmodule EstadoJuego do  #define la estructura del estado del juego, con los ju
 
   def robar_carta(%EstadoJuego{}, _id), do: {:error, :partida_no_activa}
 
-  def gritar_uno(%EstadoJuego{fase: :jugando} = estado, id) do # la fase debe ser jugando  y guarda el struct completo del jugador que grita uno y su id
-    jugador = Enum.at(estado.jugadores, id) # devuelve el jugador que grita uno, si no existe devuelve nil
+  def gritar_uno(%EstadoJuego{fase: :jugando} = estado, id) do
+    jugador = Enum.at(estado.jugadores, id)
 
-    if jugador && length(jugador.mano) in [1, 2] do # jugador es verdadero  si no es nil y cuenta la cantidad de cartas en la mano del jugador, si es 1 o 2 permite gritar uno
+    if jugador && length(jugador.mano) in [1, 2] do
       jugadores_m =
-        List.update_at(estado.jugadores, id, fn %Jugador{} = j -> # actualiza la lista de jugadores reemplazando al jugador que grita uno con una nueva estructura de jugador que tiene el estado de haber dicho UNO en true
+        List.update_at(estado.jugadores, id, fn %Jugador{} = j ->
           %Jugador{j | dijo_uno: true}
         end)
 
-      {:ok, %EstadoJuego{estado | jugadores: jugadores_m}} # devuelve un nuevo estado de juego con la lista de jugadores actualizada, donde el jugador que gritó uno tiene su estado de haber dicho UNO en true
+      {:ok, %EstadoJuego{estado | jugadores: jugadores_m}}
     else
       {:error, :solo_puedes_gritar_uno_con_1_o_2_cartas}
     end
@@ -184,22 +222,26 @@ defmodule EstadoJuego do  #define la estructura del estado del juego, con los ju
 
   def gritar_uno(%EstadoJuego{}, _id), do: {:error, :partida_no_activa}
 
-  def acusar_uno(%EstadoJuego{fase: :jugando} = estado, acusador_id, acusado_id) do # usa el estado de juego el id del jugador que acusa y el id del jugador acusado
-    acusado = Enum.at(estado.jugadores, acusado_id) # devuelve el jugador acusado, si no existe devuelve nil
+  def acusar_uno(%EstadoJuego{fase: :jugando} = estado, acusador_id, acusado_id) do
+    acusado = Enum.at(estado.jugadores, acusado_id)
 
     cond do
-      is_nil(acusado) or acusador_id == acusado_id -> # no vale si el acusado no existe o si el acusador es el mismo que el acusado
+      is_nil(acusado) or acusador_id == acusado_id ->
         {:error, :acusacion_invalida}
 
-      length(acusado.mano) == 1 and not acusado.dijo_uno -> # si la mano del acusado es de una carta y no dijo uno, se le aplica la penalización de robar 2 cartas
+      length(acusado.mano) == 1 and not acusado.dijo_uno ->
         {cartas_castigo, estado_con_mazo} = extraer_del_mazo(estado, 2)
 
         jugadores_m =
-          List.update_at(estado_con_mazo.jugadores, acusado_id, fn %Jugador{} = j -> # actualiza la lista de jugadores reemplazando al jugador acusado con una nueva estructura de jugador que tiene la mano con las cartas de castigo agregadas y el estado de haber dicho UNO en false
+          List.update_at(estado_con_mazo.jugadores, acusado_id, fn %Jugador{} = j ->
             %Jugador{j | mano: j.mano ++ cartas_castigo, dijo_uno: false}
           end)
 
-        {:ok, %EstadoJuego{estado_con_mazo | jugadores: jugadores_m}} # devuelve un nuevo estado de juego con la lista de jugadores actualizada
+        nuevo_estado =
+          %EstadoJuego{estado_con_mazo | jugadores: jugadores_m}
+          |> verificar_eliminados_y_ganador()
+
+        {:ok, nuevo_estado}
 
       true ->
         {:error, :no_aplica_penalizacion}
@@ -248,57 +290,156 @@ defmodule EstadoJuego do  #define la estructura del estado del juego, con los ju
   defp color_de_mesa(%EstadoJuego{carta_centro: nil}), do: :rojo
   defp color_de_mesa(%EstadoJuego{carta_centro: carta}), do: carta.color
 
-  def aplicar_efecto(%EstadoJuego{} = estado, %{valor: :reversa}) do
-    nuevo_sentido = estado.sentido * -1 # cambia el sentido del juego multiplicando el sentido actual por -1, si era 1 pasa a -1 y viceversa
-    estado_final = %EstadoJuego{estado | sentido: nuevo_sentido} # actualiza el estado del juego con el nuevo sentido
-    siguiente_turno(estado_final) # pasa al siguiente turno, que será el jugador anterior si el sentido es -1 o el jugador siguiente si el sentido es 1
-  end
+  def aplicar_efecto(estado, carta, id \\ nil, objetivo_id \\ nil)
 
-  def aplicar_efecto(%EstadoJuego{} = estado, %{valor: :salto}) do
-    estado_final = siguiente_turno(estado) # pasa al siguiente turno dos veces, saltando al jugador siguiente
+  def aplicar_efecto(%EstadoJuego{} = estado, %{valor: :reversa}, _id, _objetivo_id) do
+    nuevo_sentido = estado.sentido * -1
+    estado_final = %EstadoJuego{estado | sentido: nuevo_sentido}
     siguiente_turno(estado_final)
   end
 
-  def aplicar_efecto(%EstadoJuego{} = estado, %{valor: :mas_dos}) do
-    nuevo_estado = %EstadoJuego{estado | acumulado: estado.acumulado + 2} # aumenta el acumulado de cartas por robar en 2, para que el siguiente jugador tenga que robar 2 cartas
+  def aplicar_efecto(%EstadoJuego{} = estado, %{valor: :salto}, _id, _objetivo_id) do
+    estado_final = siguiente_turno(estado)
+    siguiente_turno(estado_final)
+  end
+
+  def aplicar_efecto(%EstadoJuego{} = estado, %{valor: :mas_dos}, _id, _objetivo_id) do
+    nuevo_estado = %EstadoJuego{estado | acumulado: estado.acumulado + 2}
     siguiente_turno(nuevo_estado)
   end
 
-  def aplicar_efecto(%EstadoJuego{} = estado, %{valor: :mas_cuatro}) do
-    nuevo_estado = %EstadoJuego{estado | acumulado: estado.acumulado + 4} # aumenta el acumulado de cartas por robar en 4, para que el siguiente jugador tenga que robar 4 cartas
+  def aplicar_efecto(%EstadoJuego{} = estado, %{valor: :mas_cuatro}, _id, _objetivo_id) do
+    nuevo_estado = %EstadoJuego{estado | acumulado: estado.acumulado + 4}
     siguiente_turno(nuevo_estado)
   end
 
-  def aplicar_efecto(%EstadoJuego{} = estado, _carta), do: siguiente_turno(estado) # si la carta no tiene efecto, pasa al siguiente turno sin cambiar el estado del juego
+  def aplicar_efecto(%EstadoJuego{} = estado, %{valor: :mas_seis}, _id, _objetivo_id) do
+    nuevo_estado = %EstadoJuego{estado | acumulado: estado.acumulado + 6}
+    siguiente_turno(nuevo_estado)
+  end
 
-  defp extraer_del_mazo(%EstadoJuego{} = estado, cantidad) do # recibe el estado y la cantidad de cartas que se quieren sacar del mazo
-    if length(estado.mazo) >= cantidad do # si el mazo alcanza para sacar la cantidad de cartas pedidas,
-      {robadas, resto} = Mazo.robar(estado.mazo, cantidad) #se sacan del mazo
-      {robadas, %EstadoJuego{estado | mazo: resto}} # y se devuelve el estado actualizado con el mazo restante
+  def aplicar_efecto(%EstadoJuego{} = estado, %{valor: :mas_diez}, _id, _objetivo_id) do
+    nuevo_estado = %EstadoJuego{estado | acumulado: estado.acumulado + 10}
+    siguiente_turno(nuevo_estado)
+  end
+
+  # Regla del 7 en modo No Mercy: intercambia la mano con el rival elegido
+  def aplicar_efecto(%EstadoJuego{modo: :no_mercy} = estado, %{valor: 7}, id, objetivo_id)
+      when not is_nil(id) and not is_nil(objetivo_id) do
+    jugador = Enum.at(estado.jugadores, id)
+    rival = Enum.at(estado.jugadores, objetivo_id)
+
+    jugadores_m =
+      estado.jugadores
+      |> List.replace_at(id, %Jugador{jugador | mano: rival.mano, dijo_uno: false})
+      |> List.replace_at(objetivo_id, %Jugador{rival | mano: jugador.mano, dijo_uno: false})
+
+    siguiente_turno(%EstadoJuego{estado | jugadores: jugadores_m})
+  end
+
+  # Regla del 0 en modo No Mercy: rota todas las manos activas hacia el sentido del juego
+  def aplicar_efecto(%EstadoJuego{modo: :no_mercy} = estado, %{valor: 0}, _id, _objetivo_id) do
+    estado_rotado = rotar_manos_en_sentido(estado)
+    siguiente_turno(estado_rotado)
+  end
+
+  def aplicar_efecto(%EstadoJuego{} = estado, _carta, _id, _objetivo_id), do: siguiente_turno(estado)
+
+  defp rotar_manos_en_sentido(%EstadoJuego{} = estado) do
+    activos = Enum.filter(estado.jugadores, fn j -> length(j.mano) > 0 end)
+    total_activos = length(activos)
+
+    if total_activos < 2 do
+      estado
     else
-      disponibles = estado.mazo # si no se guardan las cartas disponibles en el mazo
-      faltantes = cantidad - length(disponibles) # se calculan las flatantes
+      manos = Enum.map(activos, & &1.mano)
+      # Si sentido == 1, cada jugador recibe la mano del anterior (pasa la suya hacia adelante).
+      # Si sentido == -1, cada jugador recibe la mano del siguiente (pasa la suya hacia atrás).
+      desplazamiento = if estado.sentido == 1, do: -1, else: 1
+
+      manos_rotadas =
+        for idx <- 0..(total_activos - 1) do
+          Enum.at(manos, rem(idx + desplazamiento + total_activos, total_activos))
+        end
+
+      reemplazos =
+        Enum.zip(activos, manos_rotadas)
+        |> Map.new(fn {jugador, nueva_mano} -> {jugador.id, nueva_mano} end)
+
+      jugadores_m =
+        Enum.map(estado.jugadores, fn j ->
+          case Map.fetch(reemplazos, j.id) do
+            {:ok, nueva_mano} -> %Jugador{j | mano: nueva_mano, dijo_uno: false}
+            :error -> j
+          end
+        end)
+
+      %EstadoJuego{estado | jugadores: jugadores_m}
+    end
+  end
+
+  # Regla de piedad (No Mercy): quien tenga >= 25 cartas queda eliminado (mano vacía y sus cartas al pozo)
+  defp verificar_eliminados_y_ganador(%EstadoJuego{modo: :no_mercy, fase: :jugando} = estado) do
+    {jugadores_actualizados, cartas_eliminadas} =
+      Enum.map_reduce(estado.jugadores, [], fn %Jugador{} = j, descarte_acc ->
+        if length(j.mano) >= 25 do
+          restauradas = Enum.map(j.mano, &restaurar_comodin/1)
+          {%Jugador{j | mano: [], dijo_uno: false}, restauradas ++ descarte_acc}
+        else
+          {j, descarte_acc}
+        end
+      end)
+
+    activos = Enum.filter(jugadores_actualizados, fn j -> length(j.mano) > 0 end)
+    nuevo_pozo = cartas_eliminadas ++ estado.pozo
+
+    case activos do
+      [ultimo_en_pie] ->
+        %EstadoJuego{
+          estado
+          | jugadores: jugadores_actualizados,
+            pozo: nuevo_pozo,
+            fase: :finalizado,
+            ganador: ultimo_en_pie.nombre,
+            acumulado: 0
+        }
+
+      _ ->
+        %EstadoJuego{estado | jugadores: jugadores_actualizados, pozo: nuevo_pozo}
+    end
+  end
+
+  defp verificar_eliminados_y_ganador(%EstadoJuego{} = estado), do: estado
+
+  defp extraer_del_mazo(%EstadoJuego{} = estado, cantidad) do
+    if length(estado.mazo) >= cantidad do
+      {robadas, resto} = Mazo.robar(estado.mazo, cantidad)
+      {robadas, %EstadoJuego{estado | mazo: resto}}
+    else
+      disponibles = estado.mazo
+      faltantes = cantidad - length(disponibles)
 
       case estado.pozo do
-        [] -> # si el pozo está vacío
-          {disponibles, %EstadoJuego{estado | mazo: []}} # se devuelve el estado con el mazo vacío y las cartas disponibles, aunque no alcance para sacar la cantidad pedida
+        [] ->
+          {disponibles, %EstadoJuego{estado | mazo: []}}
 
-        pozo_con_cartas -> # si tiene cartas
+        pozo_con_cartas ->
           nuevo_mazo =
             pozo_con_cartas
-            |> Enum.map(&restaurar_comodin/1) # toma el resultado del pozo y le aplica la función restaurar_comodin a cada carta, devolviendo una nueva lista de cartas con los comodines restaurados
-            |> Enum.shuffle() # baraja las cartas del pozo de forma aleatoria, devolviendo una nueva lista de cartas barajada
-            |> Mazo.barajar() # baraja las cartas del pozo de forma aleatoria, devolviendo una nueva lista de cartas barajada
+            |> Enum.map(&restaurar_comodin/1)
+            |> Enum.shuffle()
+            |> Mazo.barajar()
 
-          {extra, mazo_final} = Mazo.robar(nuevo_mazo, faltantes) # se roban las flatantes  del nevo mazo
-          {disponibles ++ extra, %EstadoJuego{estado | mazo: mazo_final, pozo: []}} # se envia los disponibles y las extraidas y se devuelve el estado actualizado con el mazo final y el pozo vacío
+          {extra, mazo_final} = Mazo.robar(nuevo_mazo, faltantes)
+          {disponibles ++ extra, %EstadoJuego{estado | mazo: mazo_final, pozo: []}}
       end
     end
   end
 
-  defp restaurar_comodin(%{valor: valor} = carta) when valor in [:cambio_color, :mas_cuatro] do # extrae el valor de valor y guarda la carta completa, guard hace que solo se aplique a las cartas comodín, devolviendo una nueva carta con el color en ninguno
+  defp restaurar_comodin(%{valor: valor} = carta)
+       when valor in [:cambio_color, :mas_cuatro, :mas_seis, :mas_diez] do
     %{carta | color: :ninguno}
   end
 
-  defp restaurar_comodin(carta), do: carta # si la carta no es un comodín, se devuelve la carta tal cual, sin cambios
+  defp restaurar_comodin(carta), do: carta
 end

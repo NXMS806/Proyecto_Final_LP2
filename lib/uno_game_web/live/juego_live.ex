@@ -4,36 +4,34 @@ defmodule UnoGameWeb.JuegoLive do # conecta el juego con la interfaz web, recibe
   @teclas_poder ~w(c v b n m x z C V B N M X Z)
 
   @impl true
-  def mount(%{"sala_id" => sala_id} = params, _session, socket) do # recibe datos de la url, saca el id de la sala y el nombre  del jugador y la conexión del jugador, y devuelve un socket con el estado del juego y el id del jugador
+  def mount(%{"sala_id" => sala_id} = params, _session, socket) do # recibe datos de la url, saca el id de la sala, el nombre y el modo del juego
     nombre = String.trim(params["nombre"] || "")
+    modo = if params["modo"] == "no_mercy", do: :no_mercy, else: :normal
 
     if nombre == "" do # lee el nombre del jugador de la url, si no hay nombre, devuelve un error y redirige a la página principal
       {:ok,
        socket
        |> put_flash(:error, "Ingresa tu nombre para entrar a la sala.")
-       |> push_navigate(to: ~p"/?#{[sala: sala_id]}")}
-      {:ok,
-       socket
-       |> put_flash(:error, "Ingresa tu nombre para entrar a la sala.")
-       |> push_navigate(to: ~p"/?#{[sala: sala_id]}")}
+       |> push_navigate(to: ~p"/?#{[sala: sala_id, modo: params["modo"]]}")}
     else
       if connected?(socket) do # si es que si hay nombre, lo unes para que reciba los avisos de esta sala
         Phoenix.PubSub.subscribe(UnoGame.PubSub, "juego:#{sala_id}")
       end
 
-      {:ok, _pid} = JuegoServer.obtener_o_crear(sala_id) # si no exist la crea o reutiliza
+      {:ok, _pid} = JuegoServer.obtener_o_crear(sala_id, modo) # si no existe la crea con el modo o reutiliza la sala
 
       case JuegoServer.unirse(sala_id, nombre) do # le pide a la sala agregar al jugador en donde hay tres casos
         {:ok, estado} ->
-          mi_jugador = Enum.find(estado.jugadores, fn j -> j.nombre == nombre end) # recorre la lista de juagdores y devuele que coincida con el tuyo, asi ssabe que id tienes
+          mi_jugador = Enum.find(estado.jugadores, fn j -> j.nombre == nombre end) # recorre la lista de jugadores y devuelve el que coincida con el tuyo
 
           {:ok,
-           assign(socket, # guarda datos en el socke para usarlo en la web
+           assign(socket, # guarda datos en el socket para usarlo en la web
              sala_id: sala_id,
              estado: estado,
              nombre: nombre,
              mi_id: mi_jugador.id,
-             carta_pendiente: nil
+             carta_pendiente: nil,
+             objetivo_pendiente: nil
            )}
 
         {:error, :partida_ya_iniciada} -> # error y regresa al inicio
@@ -45,25 +43,28 @@ defmodule UnoGameWeb.JuegoLive do # conecta el juego con la interfaz web, recibe
         {:error, :sala_llena} -> # sala llena, error y regresa al inicio
           {:ok,
            socket
-           |> put_flash(:error, "La sala '#{sala_id}' ya está llena (máximo 4 jugadores).")
+           |> put_flash(:error, "La sala '#{sala_id}' ya está llena (máximo 10 jugadores).")
            |> push_navigate(to: ~p"/")}
       end
     end
   end
 
-  @impl true # los handle event llaman a juegoServer con el id de la sala y el id del jugador, luego muestran el resultado o nitifican el error y el motivo
+  @impl true # los handle_event llaman a JuegoServer con el id de la sala y el id del jugador
   def handle_event("iniciar_partida", _params, socket) do
     case JuegoServer.iniciar_partida(socket.assigns.sala_id) do
       {:ok, _estado} -> {:noreply, clear_flash(socket)} # solo limpia errores pasados para iniciar la partida
-      {:error, razon} -> {:noreply, put_flash(socket, :error, "No se pudo iniciar (#{razon})")} # error mandando la razón que puede variar, por ejemplo que no hay suficientes jugadores
+      {:error, razon} -> {:noreply, put_flash(socket, :error, "No se pudo iniciar (#{razon})")}
     end
   end
 
   @impl true
   def handle_event("reiniciar_partida", _params, socket) do
     case JuegoServer.reiniciar_partida(socket.assigns.sala_id) do
-      {:ok, _estado} -> {:noreply, socket |> assign(carta_pendiente: nil) |> clear_flash()}
-      {:error, razon} -> {:noreply, put_flash(socket, :error, "No se pudo reiniciar (#{razon})")}
+      {:ok, _estado} ->
+        {:noreply, socket |> assign(carta_pendiente: nil, objetivo_pendiente: nil) |> clear_flash()}
+
+      {:error, razon} ->
+        {:noreply, put_flash(socket, :error, "No se pudo reiniciar (#{razon})")}
     end
   end
 
@@ -77,9 +78,9 @@ defmodule UnoGameWeb.JuegoLive do # conecta el juego con la interfaz web, recibe
 
   @impl true
   def handle_event("acusar_uno", %{"id" => acusado_str}, socket) do
-    acusado_id = String.to_integer(acusado_str)#recibe el id del jugador acusado en string y lo convertimos a int
+    acusado_id = String.to_integer(acusado_str) # recibe el id del jugador acusado en string y lo convertimos a int
 
-    case JuegoServer.acusar_uno(socket.assigns.sala_id, socket.assigns.mi_id, acusado_id) do # llama a acusar de juego server con tu id mas el del acusado
+    case JuegoServer.acusar_uno(socket.assigns.sala_id, socket.assigns.mi_id, acusado_id) do # llama a acusar de JuegoServer con tu id mas el del acusado
       {:ok, _estado} ->
         {:noreply, put_flash(socket, :info, "¡Penalización aplicada (+2 cartas)!")}
 
@@ -89,15 +90,21 @@ defmodule UnoGameWeb.JuegoLive do # conecta el juego con la interfaz web, recibe
   end
 
   @impl true
-  def handle_event("jugar_carta", %{"indice" => idx_str}, socket) do # envía la posicion de la carta en tu mano
+  def handle_event("jugar_carta", %{"indice" => idx_str}, socket) do # envía la posición de la carta en tu mano
     idx = String.to_integer(idx_str)
-    jugador = Enum.at(socket.assigns.estado.jugadores, socket.assigns.mi_id)
+    estado = socket.assigns.estado
+    jugador = Enum.at(estado.jugadores, socket.assigns.mi_id)
     carta = Enum.at(jugador.mano, idx)
 
-    if carta.color == :ninguno do
-      {:noreply, assign(socket, carta_pendiente: idx)}
-    else
-      ejecutar_jugada(socket, carta, nil)
+    cond do
+      carta.color == :ninguno ->
+        {:noreply, assign(socket, carta_pendiente: idx, objetivo_pendiente: nil)}
+
+      estado.modo == :no_mercy and carta.valor == 7 ->
+        {:noreply, assign(socket, objetivo_pendiente: idx, carta_pendiente: nil)}
+
+      true ->
+        ejecutar_jugada(socket, carta, nil)
     end
   end
 
@@ -108,34 +115,43 @@ defmodule UnoGameWeb.JuegoLive do # conecta el juego con la interfaz web, recibe
     jugador = Enum.at(socket.assigns.estado.jugadores, socket.assigns.mi_id)
     carta = Enum.at(jugador.mano, socket.assigns.carta_pendiente) # recupera la carta
 
-    ejecutar_jugada(socket, carta, color)
+    ejecutar_jugada(socket, carta, color: color)
   end
 
   @impl true
-  def handle_event("cancelar_color", _params, socket) do # cancelas el color, las opciones desaparecen y solo cambia el socket
-    {:noreply, assign(socket, carta_pendiente: nil)}
+  def handle_event("elegir_objetivo", %{"id" => objetivo_str}, socket) do # elige rival para intercambiar mano con el 7
+    objetivo_id = String.to_integer(objetivo_str)
+    jugador = Enum.at(socket.assigns.estado.jugadores, socket.assigns.mi_id)
+    carta = Enum.at(jugador.mano, socket.assigns.objetivo_pendiente)
+
+    ejecutar_jugada(socket, carta, objetivo: objetivo_id)
   end
 
   @impl true
-  def handle_event("robar_carta", _params, socket) do #  simpple solo pide algo y muestra error si fallara
+  def handle_event("cancelar_color", _params, socket) do # cancelas el color o el objetivo, las opciones desaparecen
+    {:noreply, assign(socket, carta_pendiente: nil, objetivo_pendiente: nil)}
+  end
+
+  @impl true
+  def handle_event("robar_carta", _params, socket) do # simple solo pide algo y muestra error si fallara
     case JuegoServer.robar_carta(socket.assigns.sala_id, socket.assigns.mi_id) do
       {:ok, _nuevo_estado} ->
-        {:noreply, socket |> assign(carta_pendiente: nil) |> clear_flash()}
+        {:noreply, socket |> assign(carta_pendiente: nil, objetivo_pendiente: nil) |> clear_flash()}
 
       {:error, razon} ->
         {:noreply, put_flash(socket, :error, "No puedes robar (#{razon})")}
     end
   end
 
-  defp ejecutar_jugada(socket, carta, color_elegido) do #es un ayudante que llama a jugar carta de juegos server y limpia carta pendiente
-    case JuegoServer.jugar_carta(socket.assigns.sala_id, socket.assigns.mi_id, carta, color_elegido) do
+  defp ejecutar_jugada(socket, carta, opts) do # ayudante que llama a jugar_carta de JuegoServer y limpia pendientes
+    case JuegoServer.jugar_carta(socket.assigns.sala_id, socket.assigns.mi_id, carta, opts) do
       {:ok, _nuevo_estado} ->
-        {:noreply, socket |> assign(carta_pendiente: nil) |> clear_flash()}
+        {:noreply, socket |> assign(carta_pendiente: nil, objetivo_pendiente: nil) |> clear_flash()}
 
       {:error, razon} ->
         {:noreply,
          socket
-         |> assign(carta_pendiente: nil)
+         |> assign(carta_pendiente: nil, objetivo_pendiente: nil)
          |> put_flash(:error, "Jugada inválida (#{razon})")}
     end
   end
@@ -152,32 +168,48 @@ defmodule UnoGameWeb.JuegoLive do # conecta el juego con la interfaz web, recibe
     en_espera? = a.estado.fase == :esperando
     key = String.downcase(key)
 
-    case {a.carta_pendiente, key} do
+    case {a.carta_pendiente, a.objetivo_pendiente, key} do
       # Selector de color abierto: 1-4 eligen color, Escape cancela
-      {pend, "escape"} when pend != nil ->
+      {pend, _, "escape"} when pend != nil ->
         handle_event("cancelar_color", %{}, socket)
 
-      {pend, k} when pend != nil and k in ["1", "2", "3", "4"] ->
+      {pend, _, k} when pend != nil and k in ["1", "2", "3", "4"] ->
         color = Enum.at(["rojo", "azul", "verde", "amarillo"], String.to_integer(k) - 1)
         handle_event("elegir_color", %{"color" => color}, socket)
 
-      {pend, _} when pend != nil ->
+      {pend, _, _} when pend != nil ->
+        {:noreply, socket}
+
+      # Selector de objetivo abierto (7 en No Mercy): 1-9 eligen rival activo, Escape cancela
+      {_, obj, "escape"} when obj != nil ->
+        handle_event("cancelar_color", %{}, socket)
+
+      {_, obj, k} when obj != nil and k in ~w(1 2 3 4 5 6 7 8 9) ->
+        rivales =
+          Enum.filter(a.estado.jugadores, fn j -> j.id != a.mi_id and length(j.mano) > 0 end)
+
+        case Enum.at(rivales, String.to_integer(k) - 1) do
+          nil -> {:noreply, socket}
+          rival -> handle_event("elegir_objetivo", %{"id" => Integer.to_string(rival.id)}, socket)
+        end
+
+      {_, obj, _} when obj != nil ->
         {:noreply, socket}
 
       # Sala de espera: Enter inicia la partida
-      {nil, "enter"} when en_espera? ->
+      {nil, nil, "enter"} when en_espera? ->
         handle_event("iniciar_partida", %{}, socket)
 
       # U = gritar UNO
-      {nil, "u"} ->
+      {nil, nil, "u"} ->
         handle_event("gritar_uno", %{}, socket)
 
       # D = robar carta
-      {nil, "d"} when mi_turno? ->
+      {nil, nil, "d"} when mi_turno? ->
         handle_event("robar_carta", %{}, socket)
 
       # 1-9 = jugar esa carta de tu mano
-      {nil, k} when mi_turno? and k in ~w(1 2 3 4 5 6 7 8 9) ->
+      {nil, nil, k} when mi_turno? and k in ~w(1 2 3 4 5 6 7 8 9) ->
         idx = String.to_integer(k) - 1
         jugador = Enum.at(a.estado.jugadores, a.mi_id)
 
@@ -203,7 +235,6 @@ defmodule UnoGameWeb.JuegoLive do # conecta el juego con la interfaz web, recibe
   defp poder_de_tecla("x"), do: :descartar
   defp poder_de_tecla("z"), do: :quedar_uno
 
-
   defp usar_poder(socket, poder) do
     case JuegoServer.usar_poder(socket.assigns.sala_id, socket.assigns.mi_id, poder) do
       {:ok, _estado} ->
@@ -215,7 +246,7 @@ defmodule UnoGameWeb.JuegoLive do # conecta el juego con la interfaz web, recibe
   end
 
   @impl true
-  def handle_info({:actualizacion_juego, nuevo_estado}, socket) do # actualiza la vsita de cada jugador aqui llega el mensaje de broadcast, si nadie espera repsuesta solo envia el socket
+  def handle_info({:actualizacion_juego, nuevo_estado}, socket) do # actualiza la vista de cada jugador aqui llega el mensaje de broadcast
     {:noreply, assign(socket, estado: nuevo_estado)}
   end
 
@@ -223,13 +254,15 @@ defmodule UnoGameWeb.JuegoLive do # conecta el juego con la interfaz web, recibe
 
   def color_carta(:ninguno), do: "bg-gradient-to-br from-slate-900 via-purple-950 to-slate-900 text-white border-amber-400"
 
-
-
   def subtitulo_carta(:salto), do: "SALTO"
   def subtitulo_carta(:reversa), do: "REVERSA"
   def subtitulo_carta(:mas_dos), do: "ROBA 2"
   def subtitulo_carta(:mas_cuatro), do: "COMODÍN +4"
+  def subtitulo_carta(:mas_seis), do: "COMODÍN +6"
+  def subtitulo_carta(:mas_diez), do: "COMODÍN +10"
   def subtitulo_carta(:cambio_color), do: "COLOR"
+  def subtitulo_carta(7), do: "CAMBIA MANO"
+  def subtitulo_carta(0), do: "ROTA MANOS"
   def subtitulo_carta(_), do: nil
 
   attr :carta, :map, required: true
@@ -252,7 +285,8 @@ defmodule UnoGameWeb.JuegoLive do # conecta el juego con la interfaz web, recibe
         </div>
 
         <span class={[
-          "col-start-1 row-start-1 relative z-10 font-serif font-black text-2xl sm:text-4xl leading-none",
+          "col-start-1 row-start-1 relative z-10 font-serif font-black leading-none",
+          if(@carta.valor == :mas_diez, do: "text-xl sm:text-3xl", else: "text-2xl sm:text-4xl"),
           color_text(@carta.color)
         ]}>
           <%= etiqueta_carta(@carta.valor) %>
@@ -300,12 +334,11 @@ defmodule UnoGameWeb.JuegoLive do # conecta el juego con la interfaz web, recibe
   def etiqueta_carta(:reversa), do: "⇄"
   def etiqueta_carta(:mas_dos), do: "+2"
   def etiqueta_carta(:mas_cuatro), do: "+4"
+  def etiqueta_carta(:mas_seis), do: "+6"
+  def etiqueta_carta(:mas_diez), do: "+10"
   def etiqueta_carta(:cambio_color), do: " "
-  def etiqueta_carta(valor), do: valor
   def etiqueta_carta(n) when is_integer(n), do: Integer.to_string(n)
   def etiqueta_carta(otro), do: to_string(otro)
-
-
 
   def color_bg(:rojo), do: "bg-red-600"
   def color_bg(:azul), do: "bg-blue-600"
